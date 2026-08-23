@@ -140,7 +140,18 @@ export default function NotificationBell() {
     setLoading(true);
     try {
       const a = await getAlerts(userProfile);
-      a.sort((x, y) => (SEVERITY_ORDER[x.severity] ?? 9) - (SEVERITY_ORDER[y.severity] ?? 9));
+      // Severity first, then most-recent-first within a tier. Only
+      // announcement-type alerts (bulletins, leave/petty-cash system
+      // notices) carry createdAt — standing alerts (cert expiry, open
+      // incidents, pending claims) have none and sort after dated ones in
+      // the same tier, since they're ongoing issues rather than new events.
+      a.sort((x, y) => {
+        const sev = (SEVERITY_ORDER[x.severity] ?? 9) - (SEVERITY_ORDER[y.severity] ?? 9);
+        if (sev !== 0) return sev;
+        const xt = x.createdAt?.toMillis ? x.createdAt.toMillis() : 0;
+        const yt = y.createdAt?.toMillis ? y.createdAt.toMillis() : 0;
+        return yt - xt;
+      });
       setAlerts(a);
     } finally {
       setLoading(false);
