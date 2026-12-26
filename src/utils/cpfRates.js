@@ -1,13 +1,16 @@
 // ============================================================================
-// Singapore CPF & SDL rate module — YEAR 2026
+// Singapore CPF & SDL rate module — YEARS 2026 AND 2027
 // ----------------------------------------------------------------------------
 // RATES VERIFIED against the official CPF Board contribution-rate table
 // effective 1 Jan 2026 (cpf.gov.sg) on 2026-07-14, including the senior-worker
 // increases to the 55–60 and 60–65 bands. Citizen/full and SPR year-1/year-2
 // graduated cells checked cell by cell.
+// 2027 changes checked on 2026-12-26 against CPF Board's "CPF Contribution Rate
+// Table from 1 January 2027" (jan2027cpfcontributionrates.pdf, cpf.gov.sg).
 //
-// Design goal: a yearly rate change is a SINGLE edit to CPF_RATES_2026 (plus
-// the two ceiling constants). Nothing else in this file hardcodes a rate.
+// Design goal: for a new year, add a CPF_RATES_<year> table and OW ceiling,
+// then register both in CPF_BY_YEAR. Keep the old years: the table is chosen by
+// payslip month, so earlier payslips must still resolve to their own rates.
 //
 // Each cell = { employeePct, employerPct } as decimal fractions of CPF wage.
 //   total contribution % = employeePct + employerPct
@@ -81,6 +84,31 @@ export const CPF_RATES_2026 = {
 // SPR "full" (3rd year+) rates are identical to citizen rates — alias, don't duplicate.
 CPF_RATES_2026.spr.full = CPF_RATES_2026.citizen;
 
+// ── 2027 ───────────────────────────────────────────────────────────────────
+// Only the two senior bands change from 1 Jan 2027. The OW ceiling stays at
+// $8,000 and the SPR year-1/year-2 graduated rates are unchanged.
+export const OW_CEILING_2027 = 8000;
+
+const CITIZEN_2027 = {
+  ...CPF_RATES_2026.citizen,
+  // above 55–60: EE 19% / ER 16.5% (total 35.5%) — raised 1 Jan 2027.
+  'above 55 to 60': { employeePct: 0.19, employerPct: 0.165 },
+  // above 60–65: EE 13% / ER 13% (total 26%) — raised 1 Jan 2027.
+  'above 60 to 65': { employeePct: 0.13, employerPct: 0.13 },
+};
+export const CPF_RATES_2027 = {
+  citizen: CITIZEN_2027,
+  spr: { ...CPF_RATES_2026.spr, full: CITIZEN_2027 },
+};
+
+const CPF_BY_YEAR = {
+  2026: { rates: CPF_RATES_2026, owCeiling: OW_CEILING_2026 },
+  2027: { rates: CPF_RATES_2027, owCeiling: OW_CEILING_2027 },
+};
+const CPF_YEARS = Object.keys(CPF_BY_YEAR).map(Number);
+const FIRST_CPF_YEAR = Math.min(...CPF_YEARS);
+const LAST_CPF_YEAR = Math.max(...CPF_YEARS);
+
 // Ordered bands, low age → high age (used for relationship assertions/tests).
 export const AGE_BANDS = [
   '55 and below',
@@ -100,6 +128,18 @@ const toDate = (v) => {
   if (v && typeof v.toDate === 'function') return v.toDate(); // Firestore Timestamp
   const d = new Date(v);
   return isNaN(d) ? null : d;
+};
+
+/**
+ * Rates and OW ceiling for the payslip's year. The year is read in Singapore
+ * time (UTC+8, no DST): a payslip month starts at midnight SGT, which is still
+ * the previous year on a device set to a timezone further west.
+ * Years outside the table use the nearest year available.
+ */
+const cpfYear = (asOf) => {
+  const d = toDate(asOf) ?? new Date();
+  const year = new Date(d.getTime() + 8 * 60 * 60 * 1000).getUTCFullYear();
+  return CPF_BY_YEAR[Math.min(LAST_CPF_YEAR, Math.max(FIRST_CPF_YEAR, year))];
 };
 
 /**
@@ -158,10 +198,12 @@ export const sprTier = (prStartDate, asOf = new Date()) => {
  * @param {'citizen'|'spr'} residency
  * @param {string} band  one of AGE_BANDS
  * @param {'year1'|'year2'|'full'} tier  SPR tier (ignored for citizens)
+ * @param {Date|string} [asOf]  payslip month (defaults to today); picks the year's table
  */
-export const rateCell = (residency, band, tier = 'full') => {
-  const table = residency === 'spr' ? CPF_RATES_2026.spr[tier] : CPF_RATES_2026.citizen;
-  return (table && table[band]) || CPF_RATES_2026.citizen['55 and below'];
+export const rateCell = (residency, band, tier = 'full', asOf = new Date()) => {
+  const { rates } = cpfYear(asOf);
+  const table = residency === 'spr' ? rates.spr[tier] : rates.citizen;
+  return (table && table[band]) || rates.citizen['55 and below'];
 };
 
 /**
@@ -185,10 +227,10 @@ export const rateCell = (residency, band, tier = 'full') => {
 export const cpfContribution = ({ dob, residency = 'citizen', prStartDate, grossWage = 0, asOf = new Date() }) => {
   const band = ageBand(dob, asOf);
   const tier = residency === 'spr' ? sprTier(prStartDate, asOf) : 'full';
-  const cell = rateCell(residency, band, tier);
+  const cell = rateCell(residency, band, tier, asOf);
 
   // Apply Ordinary Wage ceiling. (No AW handling — see ANNUAL_CPF_CEILING_2026 note.)
-  const cpfWage = Math.max(0, Math.min(Number(grossWage) || 0, OW_CEILING_2026));
+  const cpfWage = Math.max(0, Math.min(Number(grossWage) || 0, cpfYear(asOf).owCeiling));
 
   // SIMPLIFICATION: low-wage graduated bands (total wages ≤ $750/month, where
   // the employee share phases in) are NOT modelled — full rates are applied to

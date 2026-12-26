@@ -1,5 +1,6 @@
 import {
   CPF_RATES_2026,
+  CPF_RATES_2027,
   OW_CEILING_2026,
   AGE_BANDS,
   ageAt,
@@ -180,5 +181,34 @@ describe('sdl', () => {
   });
   it('is 0 when there is no wage', () => {
     expect(sdl(0)).toBe(0);
+  });
+});
+
+describe('2027 rates', () => {
+  const jan27 = new Date('2027-01-01T00:00:00+08:00');
+
+  it('changes only the two senior bands', () => {
+    ['55 and below', 'above 65 to 70', 'above 70'].forEach((b) => {
+      expect(CPF_RATES_2027.citizen[b]).toEqual(CPF_RATES_2026.citizen[b]);
+    });
+    expect(CPF_RATES_2027.citizen['above 55 to 60']).toEqual({ employeePct: 0.19, employerPct: 0.165 });
+    expect(CPF_RATES_2027.citizen['above 60 to 65']).toEqual({ employeePct: 0.13, employerPct: 0.13 });
+  });
+
+  it('gives SPR year 3+ the 2027 citizen rates and leaves years 1 and 2 unchanged', () => {
+    expect(rateCell('spr', 'above 55 to 60', 'full', jan27).employeePct).toBe(0.19);
+    expect(CPF_RATES_2027.spr.year1).toEqual(CPF_RATES_2026.spr.year1);
+    expect(CPF_RATES_2027.spr.year2).toEqual(CPF_RATES_2026.spr.year2);
+  });
+
+  it('switches at midnight on 1 Jan 2027, Singapore time', () => {
+    const lastMs2026 = new Date('2026-12-31T23:59:59.999+08:00');
+    expect(rateCell('citizen', 'above 60 to 65', 'full', lastMs2026).employeePct).toBe(0.125);
+    expect(rateCell('citizen', 'above 60 to 65', 'full', jan27).employeePct).toBe(0.13);
+  });
+
+  it('keeps the $8,000 OW ceiling', () => {
+    const r = cpfContribution({ dob: '1968-06-15', grossWage: 12000, asOf: jan27 });
+    expect(r).toMatchObject({ cpfWage: 8000, employee: 1520, employer: 1320, total: 2840 });
   });
 });

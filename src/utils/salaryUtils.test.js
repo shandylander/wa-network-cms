@@ -50,3 +50,18 @@ describe('calcPayslip CPF integration', () => {
     expect(r.employerCost).toBeCloseTo(r.grossPay + r.cpfEmployer + r.sdl);
   });
 });
+
+describe('calcPayslip picks CPF rates by payslip month', () => {
+  // [age, dob, month, basic, employee CPF, employer CPF]
+  test.each([
+    [58, '1968-06-15', '2026-12', 4000, 720, 640],  // EE 18% / ER 16%
+    [58, '1968-06-15', '2027-01', 4000, 760, 660],  // EE 19% / ER 16.5%
+    [62, '1964-06-15', '2026-12', 5000, 625, 625],  // EE 12.5% / ER 12.5%
+    [62, '1964-06-15', '2027-01', 5000, 650, 650],  // EE 13% / ER 13%
+  ])('age %i (born %s), payslip %s, $%i → CPF %i/%i', (age, dob, month, basicPay, ee, er) => {
+    const r = calcPayslip({ config: { ...citizen30, dob, basicPay }, attendanceRecords: [], nplDays: 0, month });
+    expect(r.cpfEmployee).toBe(ee);
+    expect(r.cpfEmployer).toBe(er);
+    expect(r.netPay).toBe(basicPay - ee);
+  });
+});
